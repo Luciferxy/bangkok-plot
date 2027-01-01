@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>What can I build here? Bangkok R10-4</title>
+    <meta name="description" content="Draw a plot in Bangkok zone R10-4 and see what the building rules allow, in 3D." />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2318211e'/%3E%3Cpath d='M9 25V13h6V7h8v18z' fill='%238fd6cf'/%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <aside id="panel"></aside>
+    <main id="stage">
+      <canvas id="view" aria-label="3D map of the area around the plot"></canvas>
+      <div id="overlay"></div>
+      <div class="tools">
+        <div class="switch" role="group" aria-label="View"><button type="button" data-look="map" aria-pressed="false">Map</button><button type="button" data-look="rules" aria-pressed="false">Rules</button><button type="button" data-look="design" aria-pressed="true">Design</button></div>
+        <button type="button" id="sources" aria-pressed="false">Height sources</button>
+      </div>
+      <div class="tools extra"><button type="button" id="frame">Centre</button><button type="button" id="share">Copy link</button><button type="button" id="save">Save image</button></div>
+      <p id="hint" role="status" hidden></p>
+      <div id="legend" hidden></div>
+      <div id="designs" role="radiogroup" aria-label="Designs that fit"></div>
+      <p id="note" role="status" hidden></p>
+      <p id="credits"></p>
+      <div id="message" role="status"><strong>Loading the neighbourhood</strong></div>
+    </main>
+    <div id="tip" role="tooltip" hidden></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

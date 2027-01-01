@@ -1,0 +1,162 @@
+import { mostFloorArea, STATION_LIMIT, type Result, type Side } from "../app/model";
+import { needsEnvironmentalReport, rulesFor, type Reveal } from "../app/rulebook";
+import { ROOMS } from "../designs/design";
+import type { LimitId, Solution } from "../envelope/solve";
+import { SOURCES, type BuildingUse, type RuleSource } from "../rules/rules";
+
+export interface PanelEvents {
+  use(use: BuildingUse): void;
+  side(index: number, kind: "road" | "canal" | "neighbour" | "auto"): void;
+  roadWidth(id: string, width: number): void;
+  runsThrough(id: string, yes: boolean): void;
+  draw(): void;
+  example(index: number): void;
+  reveal(rule: Reveal | undefined): void;
+  choose(index: number): void;
+}
+
+const LIMITS: Record<LimitId, { name: string; why(s: Solution): string; source: RuleSource }> = {
+  far: { name: "Floor area ratio", why: () => "You have reached 8 times the plot area, the most this zone allows.", source: SOURCES.far },
+  openSpace: { name: "Open space", why: () => "The building cannot cover more ground.", source: SOURCES.openMinimum },
+  heightSlope: { name: "Height slope from the road", why: () => "Upper floors are cut back, because height is limited to twice the distance to the far side of the road.", source: SOURCES.heightSlope },
+  setbacks: { name: "Setbacks", why: () => "The strips kept clear along the sides use up the plot.", source: SOURCES.neighbour },
+  roadWidth: { name: "Road width", why: (s) => `${s.bigBlockedBy[0] ?? "The road is too narrow for a larger building."} So the building must stay under 23 m and under 10,000 sq m.`, source: SOURCES.bigRoad },
+  officeRoad: { name: "Road for a large office", why: () => "An office over 10,000 sq m needs a 12 m road, or a station within 500 m.", source: SOURCES.officeRoad },
+};
+
+const whole = (n: number) => Math.round(n).toLocaleString("en");
+/** Rounds down, so an area that is just under a limit never reads as if it reached it. */
+const atMost = (n: number) => Math.floor(n + 1e-6).toLocaleString("en");
+const safe = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
+/** Thai land is sold in rai, ngan and square wah: 1 rai = 4 ngan = 400 sq wah = 1,600 sq m. */
+const thaiArea = (m2: number) => { const wah = Math.round(m2 / 4); return `${Math.floor(wah / 400)}-${Math.floor((wah % 400) / 100)}-${wah % 100} rai`; };
+const link = (s: RuleSource) => `<a href="${s.document.url}" target="_blank" rel="noopener">${s.document.name}, clause ${s.clause}</a>`;
+
+export class Panel {
+  private readonly part: Record<"results" | "checks" | "rules" | "sides", HTMLElement>;
+  private shape = "";
+  private written = new WeakMap<HTMLElement, string>();
+  private revealed?: Reveal;
+
+  constructor(private readonly root: HTMLElement, private readonly cards: HTMLElement, private readonly events: PanelEvents, examples: string[]) {
+    root.innerHTML = `
+      <header><h1>What can I build here?</h1><p>Zone R10-4, Sukhumvit, Bangkok</p></header>
+      <section class="start">
+        <button type="button" class="primary" data-draw>Draw my plot</button>
+        <div class="examples" role="group" aria-label="Example plots">${examples.map((e, i) => `<button type="button" data-example="${i}">${e}</button>`).join("")}</div>
+      </section>
+      <section>
+        <h2>Building type</h2>
+        <div class="choice" role="radiogroup" aria-label="Building type">${(["condo", "office", "hotel"] as const).map((u) => `<label><input type="radio" name="use" value="${u}"><span>${u[0].toUpperCase() + u.slice(1)}</span></label>`).join("")}</div>
+      </section>
+      <section class="results" aria-live="polite"></section>
+      <details class="fold" open><summary>Sides of the plot</summary><div class="sides"></div></details>
+      <details class="fold checks"><summary>Checklist for this design</summary><div></div></details>
+      <details class="fold rules"><summary>Rules that apply here</summary><div></div></details>
+      <footer>For early decisions only. An architect and the district office must confirm before you commit money.</footer>`;
+    const find = (s: string) => root.querySelector<HTMLElement>(s)!;
+    this.part = { results: find(".results"), sides: find(".sides"), checks: find(".checks > div"), rules: find(".rules > div") };
+    find("[data-draw]").addEventListener("click", () => events.draw());
+    root.querySelectorAll<HTMLButtonElement>("[data-example]").forEach((b) => b.addEventListener("click", () => events.example(Number(b.dataset.example))));
+    root.querySelectorAll<HTMLInputElement>("[name=use]").forEach((r) => r.addEventListener("change", () => events.use(r.value as BuildingUse)));
+    this.part.sides.addEventListener("change", (e) => this.sideChanged(e.target as HTMLInputElement | HTMLSelectElement));
+    this.part.sides.addEventListener("input", (e) => { const t = e.target as HTMLInputElement; if (t.dataset.width) this.sideChanged(t); });
+    this.part.rules.addEventListener("click", (e) => {
+      const b = (e.target as HTMLElement).closest<HTMLButtonElement>("[data-reveal]");
+      if (b) { const rule = b.dataset.reveal as Reveal; this.markRevealed(this.revealed === rule ? undefined : rule); events.reveal(this.revealed); }
+    });
+    cards.addEventListener("click", (e) => { const b = (e.target as HTMLElement).closest<HTMLButtonElement>("[data-card]"); if (b) events.choose(Number(b.dataset.card)); });
+  }
+
+  /** Writes only when something changed, so nothing flickers or loses focus while dragging. */
+  private write(where: HTMLElement, html: string) {
+    if (this.written.get(where) === html) return;
+    this.written.set(where, html);
+    where.innerHTML = html;
+  }
+
+  markRevealed(rule: Reveal | undefined) {
+    this.revealed = rule;
+    this.part.rules.querySelectorAll<HTMLButtonElement>("[data-reveal]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.reveal === rule)));
+  }
+
+  openChecks() { (this.root.querySelector(".checks") as HTMLDetailsElement).open = true; }
+
+  drawing(on: boolean) {
+    this.root.classList.toggle("is-drawing", on);
+    this.root.querySelector("[data-draw]")!.textContent = on ? "Cancel drawing" : "Draw my plot";
+  }
+
+  show(r: Result, use: BuildingUse, chosen: number) {
+    this.root.querySelector<HTMLInputElement>(`[name=use][value=${use}]`)!.checked = true;
+    this.write(this.part.results, (r.solution ? this.answer(r, r.solution) : `<div class="problem"><strong>No answer yet</strong><p>${safe(r.problem ?? "")}</p></div>`) + r.warnings.map((w) => `<p class="warning">${safe(w)}</p>`).join(""));
+    this.write(this.part.rules, rulesFor(r, use).map((rule) => `<div class="rule"><div><b>${safe(rule.title)}</b><span>${safe(rule.value)}</span></div>${rule.note ? `<p>${safe(rule.note)}</p>` : ""}${link(rule.source)}${rule.reveal ? `<button type="button" data-reveal="${rule.reveal}" aria-pressed="${this.revealed === rule.reveal}">Show what it takes away</button>` : ""}</div>`).join("") || "<p>Nothing to show until the plot has an answer.</p>");
+    this.showSides(r.sides);
+
+    const option = r.options[chosen], words = ROOMS[use];
+    this.write(this.cards, r.options.map(({ design: d, checks }, i) => `
+      <button type="button" class="card" data-card="${i}" role="radio" aria-checked="${i === chosen}">
+        <strong>${d.name}</strong><span class="idea">${d.idea}</span>
+        <span class="big">${atMost(d.floorArea)} sq m</span>
+        <span class="facts"><span><b>${d.floors.length}</b> floors</span><span><b>${whole(d.height)}</b> m high</span><span><b>${whole(d.rooms)}</b> ${words.many}</span><span><b>${d.carSpaces}</b> cars</span><span><b>${Math.round(d.daylight * 100)}%</b> near a window</span></span>
+        <span class="pass">Passes all ${checks.length} checks</span>
+      </button>`).join("") || (r.solution ? `<p class="none">${safe(this.noDesign(r.solution))}</p>` : ""));
+    this.cards.classList.toggle("empty", !r.solution);
+
+    if (!option) return this.write(this.part.checks, "<p>No design to check yet.</p>");
+    const d = option.design, report = needsEnvironmentalReport(use, d.rooms, d.floorArea, d.height);
+    this.write(this.part.checks, `<p class="which">${d.name}. Measured from the finished shape, separately from the tool that drew it.</p>
+      <ul>${option.checks.map((c) => `<li class="${c.pass ? "yes" : "no"}"><span class="mark">${c.pass ? "Pass" : "Fail"}</span><div><b>${safe(c.title)}</b><span>${safe(c.got)}</span><small>Needs ${safe(c.need)}. ${link(c.source)}</small></div></li>`).join("")}</ul>
+      ${report ? `<p class="note">${report}</p>` : ""}<p class="note">Room and car counts are planning estimates: ${words.size} sq m per ${words.one} on average, 30 sq m of floor per car.</p>`);
+  }
+
+  private noDesign(s: Solution) {
+    return s.floorArea < 800 ? "The allowed space is too small for a practical building with its parking." : "The rules leave space here, but no practical building fits it with parking, planting and a front open to the road.";
+  }
+
+  private answer(r: Result, s: Solution): string {
+    const first = s.limits[0], limit = first && LIMITS[first.rule], most = mostFloorArea(r), ratio = most / r.area, best = Math.max(0, ...r.options.map((o) => o.design.floorArea));
+    return `
+      <div class="headline"><strong>${atMost(most)}</strong> <span>sq m, the legal ceiling</span></div>
+      <div class="bar" role="img" aria-label="Floor area ratio ${ratio.toFixed(1)} of 8"><i style="width:${Math.min(100, (ratio / 8) * 100).toFixed(1)}%"></i></div>
+      <p class="bar-note"><span>Ratio ${ratio.toFixed(1)}</span><span>Limit 8</span></p>
+      ${best ? `<p class="best"><b>${atMost(best)} sq m</b> in the largest design below.${best < most * 0.97 ? " The rest is lost to planted ground, the fire lane, parking and floors too small to use." : ""}</p>` : ""}
+      ${limit ? `<div class="limit"><h3>What stops you</h3><strong>${limit.name}</strong><p>${safe(limit.why(s))}</p>${first.rule !== "far" ? `<p>Without this rule: <b>+${whole(first.gain)} sq m</b></p>` : ""}${link(limit.source)}</div>` : ""}
+      <dl>
+        <div><dt>Plot</dt><dd>${whole(r.area)} sq m <small>${thaiArea(r.area)}</small></dd></div>
+        <div><dt>Largest footprint</dt><dd>${atMost(s.footprint)} sq m</dd></div>
+        ${r.station ? `<div><dt>Nearest station</dt><dd>${safe(r.station.name)} <small>${whole(r.station.distance)} m${r.station.distance <= STATION_LIMIT ? ", within 500 m" : ""}</small></dd></div>` : ""}
+      </dl>`;
+  }
+
+  private showSides(sides: Side[]) {
+    const box = this.part.sides;
+    // Rebuild only when the list itself changes, so typing a width never loses the cursor.
+    const shape = JSON.stringify(sides.map((s) => [s.edge.kind, s.label, s.chosen, s.widthConfirmed, s.road && [s.road.id, s.road.width >= 10]]));
+    if (shape !== this.shape) {
+      const active = document.activeElement as HTMLElement | null, focus = box.contains(active) ? active!.getAttribute("data-key") : null, text = active instanceof HTMLInputElement ? active.value : "";
+      this.shape = shape;
+      const seen = new Set<string>();
+      box.innerHTML = sides.map((s, i) => {
+        const road = s.road && !seen.has(s.road.id) ? s.road : undefined;
+        if (road) seen.add(road.id);
+        return `<div class="side ${s.edge.kind}">
+          <div class="side-top"><i></i><span class="name">${safe(s.label)}</span><span class="metres" data-length="${i}"></span>
+          <select data-side="${i}" data-key="side${i}" aria-label="What side ${i + 1} faces"><option value="auto" ${s.chosen ? "" : "selected"}>From map</option>${(["road", "canal", "neighbour"] as const).map((k) => `<option value="${k}" ${s.chosen && s.edge.kind === k ? "selected" : ""}>${k[0].toUpperCase() + k.slice(1)}</option>`).join("")}</select></div>
+          ${road ? `<div class="road-facts"><label>Road width <input type="number" min="1" max="100" step="0.5" inputmode="decimal" value="${road.width}" data-width="${safe(road.id)}" data-key="width${safe(road.id)}"> m</label><span class="${s.widthConfirmed ? "ok" : "estimate"}">${s.widthConfirmed ? "Confirmed" : "Estimate, please check"}</span>
+            ${road.width >= 10 ? `<label class="through"><input type="checkbox" ${road.runsThrough ? "checked" : ""} data-through="${safe(road.id)}" data-key="through${safe(road.id)}"> Stays 10 m or wider to the next wide road</label>` : ""}</div>` : ""}
+        </div>`;
+      }).join("");
+      if (focus) { const e = box.querySelector<HTMLInputElement>(`[data-key="${CSS.escape(focus)}"]`); if (e) { e.focus(); if (e.type === "number") e.value = text; } }
+    }
+    sides.forEach((s, i) => { box.querySelector(`[data-length="${i}"]`)!.textContent = `${s.length.toFixed(1)} m`; });
+    // A different plot can face the same road with a different width. Keep the boxes true, except the one being typed in.
+    sides.forEach((s) => { if (!s.road) return; for (const input of box.querySelectorAll<HTMLInputElement>("[data-width], [data-through]")) { if (input === document.activeElement) continue; if (input.dataset.width === s.road.id) input.value = String(s.road.width); if (input.dataset.through === s.road.id) input.checked = s.road.runsThrough; } });
+  }
+
+  private sideChanged(e: HTMLInputElement | HTMLSelectElement) {
+    if (e.dataset.side) this.events.side(Number(e.dataset.side), e.value as "road");
+    else if (e.dataset.through) this.events.runsThrough(e.dataset.through, (e as HTMLInputElement).checked);
+    else if (e.dataset.width) { const width = Number(e.value); if (width >= 1 && width <= 100) this.events.roadWidth(e.dataset.width, width); }
+  }
+}

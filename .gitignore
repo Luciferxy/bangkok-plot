@@ -1,0 +1,12 @@
+.DS_Store
+.env
+.env.*
+*.jsonl
+node_modules/
+dist/
+.wrangler/
+tools/site-data/.cache/
+
+# Kept private: the assignment text holds contact details
+BRIEF.md
+.claude/

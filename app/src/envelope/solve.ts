@@ -9,6 +9,8 @@ export interface Project {
   floorHeight?: number;
   /** A rail station platform is within 500 m. */
   nearStation?: boolean;
+  /** Extra floor area earned under the bonus clauses, as a share: 0 to 0.2. */
+  bonus?: number;
 }
 
 export interface Floor {
@@ -60,7 +62,11 @@ interface Site {
   use: R.BuildingUse;
   floorHeight: number;
   nearStation: boolean;
+  /** Floor area ratio, bonus included. */
+  far: number;
 }
+
+export const farLimit = (p: Pick<Project, "bonus">) => R.FAR_MAX * (1 + Math.min(R.BONUS_MAX, Math.max(0, p.bonus ?? 0)));
 
 function readSite(project: Project): Site {
   const plot = tidyPlot(project.plot);
@@ -71,7 +77,7 @@ function readSite(project: Project): Site {
   if (fronts.length === 0) throw new Error("The plot does not touch a public road. Mark at least one side as a road.");
   const floorHeight = project.floorHeight ?? R.FLOOR_HEIGHT[project.use];
   if (!(floorHeight > 0)) throw new Error("Floor height must be above zero.");
-  return { plot, area: polygonArea(plot.points), fronts, slopeFronts: slopeFronts(fronts, plot.points), use: project.use, floorHeight, nearStation: project.nearStation ?? false };
+  return { plot, area: polygonArea(plot.points), fronts, slopeFronts: slopeFronts(fronts, plot.points), use: project.use, floorHeight, nearStation: project.nearStation ?? false, far: farLimit(project) };
 }
 
 /** Which roads limit height. Normally all; with two unequal roads the wider one can be enough. */
@@ -118,7 +124,7 @@ function underSlope(site: Site, region: Region, top: number, ignore: Ignore): Re
 function applyTotals(site: Site, size: Envelope["size"], slices: Floor[], cap: number, ignore: Ignore): Envelope {
   const ratio = ignore.has("openSpace") ? 0 : R.OPEN_SPACE_RATIO;
   const minimum = ignore.has("openSpace") ? 0 : R.openSpaceMinimum(site.use) * site.area;
-  const limit = Math.min(cap, ignore.has("far") ? Infinity : R.FAR_MAX * site.area);
+  const limit = Math.min(cap, ignore.has("far") ? Infinity : site.far * site.area);
   const total = (cover: number) => Math.min(limit, slices.reduce((sum, s) => sum + Math.min(s.allowedArea, cover), 0));
   const fits = (cover: number) => cover + ratio * total(cover) <= site.area;
 
@@ -192,7 +198,7 @@ function solveWith(site: Site, ignore: Ignore): Envelope {
   if (ignore.has("roadWidth") || qualifying(site, R.BIG_ROAD)) {
     const bigCap = Math.min(ignore.has("roadWidth") || qualifying(site, R.HUGE_ROAD) ? Infinity : R.HUGE_AREA, officeCap);
     // Without a floor area limit a tower could go on for ever. Twice the limit is enough to show what the limit costs.
-    const enough = (ignore.has("far") ? 2 : 1) * R.FAR_MAX * site.area;
+    const enough = (ignore.has("far") ? 2 : 1) * site.far * site.area;
     options.push(applyTotals(site, "big", slicesFor(site, "big", Infinity, MAX_FLOORS, ignore, enough), bigCap, ignore));
   }
   return options.reduce((best, option) => (option.floorArea > best.floorArea + 1e-6 ? option : best), options[0] ?? applyTotals(site, "small", [], 0, ignore));
@@ -205,6 +211,8 @@ export interface Brief {
   use: R.BuildingUse;
   /** Largest total floor area. */
   cap: number;
+  /** Most rooms a hotel may have here. */
+  rooms: number;
   /** Where a floor may be, given the whole building's height and the height of that floor's top. */
   at(buildingHeight: number, top: number): Region;
 }
@@ -214,7 +222,8 @@ export function briefFor(project: Project, size: Envelope["size"]): Brief {
   const office = site.use === "office" && !site.nearStation && !qualifying(site, R.OFFICE_ROAD) ? R.OFFICE_AREA : Infinity;
   const sized = size === "small" ? R.BIG_AREA - JUST_UNDER : qualifying(site, R.HUGE_ROAD) ? Infinity : R.HUGE_AREA;
   return {
-    plot: site.plot, area: site.area, use: site.use, cap: Math.min(R.FAR_MAX * site.area, office, sized),
+    plot: site.plot, area: site.area, use: site.use, cap: Math.min(site.far * site.area, office, sized),
+    rooms: site.use === "hotel" && !site.nearStation && !qualifying(site, R.HOTEL_ROAD) ? R.HOTEL_ROOMS : Infinity,
     at(buildingHeight, top) {
       const key = size === "big" ? "big" : `${R.neighbourSetback(buildingHeight)}/${R.clearSpace(buildingHeight)}`;
       if (!bases.has(key)) bases.set(key, afterSetbacks(site, size, buildingHeight, NOTHING));
@@ -223,10 +232,9 @@ export function briefFor(project: Project, size: Envelope["size"]): Brief {
   };
 }
 
-/** The space there would be if one rule did not exist, to show what that rule takes away. */
-export function spaceWithout(project: Project, rule: "setbacks" | "heightSlope", like: Solution): Floor[] {
-  const site = readSite(project);
-  return slicesFor(site, like.size, like.height, Math.max(like.floors.length, 1), new Set([rule]), Infinity);
+/** The space there would be if some rules did not exist, to show what they take away. */
+export function spaceWithout(project: Project, rules: ("setbacks" | "heightSlope")[], like: Solution, count = Math.max(like.floors.length, 1)): Floor[] {
+  return slicesFor(readSite(project), like.size, like.height, count, new Set(rules), Infinity);
 }
 
 const LIMITS: LimitId[] = ["far", "openSpace", "heightSlope", "setbacks", "roadWidth", "officeRoad"];

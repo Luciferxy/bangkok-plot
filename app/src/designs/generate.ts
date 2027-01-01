@@ -153,9 +153,11 @@ function make(plan: Plan, whole: Brief, size: Design["size"]): Design | undefine
     const each = area(base), left = brief.cap - each * (1 + parking);
     if (left < plate(big)) break;
     // Skip ahead if this little parking clearly cannot be enough for a building this size.
-    const possible = Math.min(brief.cap, each * (1 + parking + most));
+    const possible = Math.min(brief.cap, each * (1 + parking + most), each * (1 + parking) + (Number.isFinite(brief.rooms) ? (brief.rooms * kinds.size) / kinds.efficiency : Infinity));
     if (!plan.modest && (parking + 0.5) * each < (possible / 120) * AREA_PER_CAR * 0.55) continue;
-    const upper = plan.tower({ brief, base, from, storey, most, left, height: target, big });
+    // Where the road is too narrow for a larger hotel, stop at the area that 80 rooms need.
+    const roomy = Number.isFinite(brief.rooms) ? ((brief.rooms + 0.5) * kinds.size) / kinds.efficiency : Infinity;
+    const upper = plan.tower({ brief, base, from, storey, most, left: Math.min(left, roomy), height: target, big });
     if (!upper.length) break;
 
     const floors: DesignFloor[] = [{ kind: "ground", bottom: 0, top: ground, outline: base, area: each }];
@@ -163,7 +165,7 @@ function make(plan: Plan, whole: Brief, size: Design["size"]): Design | undefine
     upper.forEach((outline, k) => floors.push({ kind: "rooms", bottom: from + k * storey, top: from + (k + 1) * storey, outline, area: area(outline) }));
     const roomArea = upper.reduce((t, r) => t + area(r), 0), floorArea = floors.reduce((t, f) => t + f.area, 0), rooms = Math.floor((roomArea * kinds.efficiency) / kinds.size), height = floors[floors.length - 1].top;
     const need = carsNeeded(brief.use, rooms, Math.ceil(rooms * share), roomArea, floorArea, height), spaces = Math.floor(((parking + 0.5) * each) / AREA_PER_CAR);
-    result = { id: plan.id, name: big ? plan.name : plan.name.replace("tower", "block"), idea: plan.idea, size, floors, height, planting: [], floorArea, footprint: each, rooms, largeRooms: Math.ceil(rooms * share), roomArea, carsNeeded: need, carSpaces: spaces, daylight: 0 };
+    result = { id: plan.id, name: big ? plan.name : plan.name.replace("tower", "block"), idea: plan.idea, size, floors, height, planting: [], floorArea, footprint: each, rooms, largeRooms: Math.ceil(rooms * share), roomArea, smallestHome: 35, carsNeeded: need, carSpaces: spaces, daylight: 0 };
     if (spaces >= need) break;
   }
   if (!result || result.carSpaces < result.carsNeeded) return undefined;

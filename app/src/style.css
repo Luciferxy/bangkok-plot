@@ -123,9 +123,37 @@ dd small { display: block; font-weight: 400; color: var(--soft); font-size: 12px
 [data-look=design] .corner { width: 12px; height: 12px; border-width: 2px; opacity: .85; }
 #legend { top: 100px; }
 
+.bonus { display: flex; justify-content: space-between; align-items: center; margin-top: 10px; color: var(--soft); }
+.bonus select { border: 1px solid var(--line); border-radius: 6px; background: #fff; padding: 4px 6px; color: var(--ink); }
+.rules h3 { font-size: 13px; margin: 16px 0 2px; color: var(--teal); } .rules h3:first-child { margin-top: 4px; }
+.rule .now { font-size: 13px; margin-top: 3px; color: var(--soft); } .rule .now span:last-child { color: var(--teal); font-weight: 600; } .rule .now.no span:last-child { color: #a33412; }
+.rule .rule-foot { align-items: center; margin-top: 3px; } .rule .rule-foot button { margin: 0; flex: none; } .rule .rule-foot button:hover { background: var(--wash); }
+[data-look=rules] .rules { order: 1; } [data-look=rules] .fold:not(.rules), [data-look=rules] #panel footer { order: 2; }
+#steps { display: none; position: absolute; left: 14px; right: 14px; bottom: 30px; flex-direction: column; align-items: center; gap: 8px; pointer-events: none; }
+[data-look=rules] #steps { display: flex; } [data-look=rules] #designs, .is-drawing #steps { display: none !important; }
+#steps > * { pointer-events: auto; }
+.told { width: min(640px, 100%); background: rgb(255 255 255 / .96); border-radius: 10px; padding: 12px 15px; box-shadow: 0 2px 12px rgb(20 40 50 / .2); border: 2px solid var(--c); }
+.told > div:first-child { display: flex; justify-content: space-between; gap: 16px; font-size: 16px; } .told > div b { text-align: right; font-variant-numeric: tabular-nums; }
+.told strong { color: var(--c); white-space: nowrap; }
+.told p { margin-top: 3px; } .told em { font-style: normal; font-weight: 600; }
+.told-foot { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 8px; font-size: 12px; } .told a { color: var(--teal); }
+.moves { display: flex; gap: 6px; flex: none; } .moves button { border: 1px solid var(--line); background: #fff; border-radius: 6px; padding: 5px 11px; font-size: 13px; } .moves button:disabled { opacity: .4; cursor: default; } .moves .play { background: var(--ink); border-color: var(--ink); color: #fff; }
+#steps ol { display: flex; gap: 4px; list-style: none; margin: 0; padding: 4px; background: rgb(255 255 255 / .94); border-radius: 10px; box-shadow: 0 2px 12px rgb(20 40 50 / .2); max-width: 100%; overflow-x: auto; }
+#steps ol button { display: flex; align-items: center; gap: 7px; border: 0; background: none; border-radius: 7px; padding: 7px 10px; font-size: 13px; white-space: nowrap; }
+#steps ol button:hover { background: var(--wash); } #steps ol i { font-style: normal; font-size: 11px; font-weight: 700; width: 19px; height: 19px; line-height: 19px; border-radius: 50%; background: var(--line); text-align: center; }
+#steps ol .past i { background: var(--c); color: #fff; } #steps ol [aria-current=step] { background: var(--c); color: #fff; font-weight: 600; } #steps ol [aria-current=step] i { background: #fff; color: var(--c); }
+[data-look=rules] .length, [data-look=rules] .middle { visibility: hidden; }
+
+/* When the 3D area is too narrow for seven names, name only the current step so all seven stay visible. */
+#stage { container-type: inline-size; }
+@container (max-width: 860px) { #steps ol button:not([aria-current=step]) span { display: none; } }
+
 /* In narrower windows the credits wrap, so keep them small and lift the cards clear. */
-@media (max-width: 1280px) { .card .idea { display: none; } #designs { bottom: 46px; } #credits { font-size: 10px; line-height: 1.35; } }
+@media (max-width: 1280px) { .card .idea { display: none; } #designs, #steps { bottom: 46px; } #steps ol button { padding: 7px; gap: 5px; font-size: 12px; } #credits { font-size: 10px; line-height: 1.35; } }
 @media (max-width: 760px) {
+  .told { padding: 8px 11px; } .told > div:first-child { font-size: 13px; } .told p { font-size: 12px; line-height: 1.35; } .told-foot { margin-top: 5px; } .moves button { padding: 4px 9px; font-size: 12px; }
+  #steps ol { justify-content: center; } #steps ol button:not([aria-current=step]) span { display: none; } #steps { gap: 5px; }
+  #steps { bottom: 6px; } .told-foot a { display: none; } .told-foot > span:first-child { display: none; } #steps ol { width: 100%; }
   #designs { justify-content: flex-start; overflow-x: auto; pointer-events: auto; bottom: 0; padding: 8px 14px; left: 0; right: 0; } .card { flex: 0 0 210px; } .card .facts span:nth-child(n+4) { display: none; }
   #credits { top: 100px; bottom: auto; font-size: 9px; right: 8px; max-width: 200px; } .tools { top: 8px; right: 8px; } .extra { top: 52px; }
   body { grid-template-columns: 1fr; grid-template-rows: 55dvh 45dvh; }

@@ -71,6 +71,32 @@ describe("the checker catches illegal buildings", () => {
   });
 });
 
+describe("rules about use and bonus", () => {
+  const big = (use: Project["use"], r: Road, more: Partial<Project> = {}) => plain(50, 60, r, { use, ...more });
+  test("a hotel on a narrow soi stops at 80 rooms, unless a station is close", () => {
+    const soi = run(big("hotel", road(9))).options, near = run(big("hotel", road(9), { nearStation: true })).options;
+    expect(soi.length).toBeGreaterThanOrEqual(2);
+    for (const o of soi) expect(o.design.rooms).toBeLessThanOrEqual(80);
+    expect(Math.max(...near.map((o) => o.design.rooms))).toBeGreaterThan(80);
+    expect(Math.max(...run(big("hotel", road(12))).options.map((o) => o.design.rooms))).toBeGreaterThan(80);
+  });
+  test("the checker refuses a hotel that is too big for its road", () => {
+    const p = big("hotel", road(9), { nearStation: true }), d = run(p).options[0].design;
+    expect(d.rooms).toBeGreaterThan(80);
+    expect(failed(p, d)).toEqual([]);
+    expect(failed({ ...p, nearStation: false }, d)).toContain("hotel");
+  });
+  test("a 20% bonus lifts the ceiling by exactly 20%, and never more", () => {
+    const at = (bonus: number) => solve(big("condo", road(40), { bonus })).far;
+    expect(at(0)).toBeCloseTo(8, 6);
+    expect(at(0.2)).toBeCloseTo(9.6, 6);
+    expect(at(5)).toBeCloseTo(9.6, 6);
+    const p = big("condo", road(40), { bonus: 0.2 }), d = run(p).options.find((o) => o.design.floorArea > 8.1 * 3000)!.design;
+    expect(failed({ ...p, bonus: 0 }, d)).toContain("far");
+  });
+  test("homes under 20 sq m are refused", () => { const p = big("condo", road(30)), d = run(p).options[0].design; expect(failed(p, { ...d, smallestHome: 18 })).toContain("home"); });
+});
+
 test("random plots: designs never beat the rules, and the generator rarely needs the checker to save it", () => {
   let seed = 31, two = 0, one = 0, none = 0, rejected = 0, offered = 0, slowest = 0, time = 0, runs = 0;
   const reasons: Record<string, number> = {};

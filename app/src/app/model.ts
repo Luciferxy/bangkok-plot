@@ -9,6 +9,8 @@ import type { Site } from "../site/site";
 export interface Inputs {
   points: Ring;
   use: BuildingUse;
+  /** Floor area bonus the user plans to earn, 0 to 0.2. */
+  bonus?: number;
   /** What the user said a side is, by side number. Missing means "use the map's guess". */
   sides: Map<number, EdgeKind>;
   /** What the user said about a road, by road id. */
@@ -57,7 +59,7 @@ export class Model {
     }));
   }
 
-  evaluate({ points, use, sides: chosen, roads: corrections }: Inputs): Result {
+  evaluate({ points, use, bonus = 0, sides: chosen, roads: corrections }: Inputs): Result {
     const found = this.finder.guess(points);
     const roads = new Map(found.roads.map((r) => [r.id, { ...r, ...corrections.get(r.id) }]));
     const sides = points.map((p, i): Side => {
@@ -87,7 +89,7 @@ export class Model {
 
     const result: Result = { area: polygonArea(points), sides, roads: [...roads.values()], warnings, station, options: [] };
     try {
-      const project: Project = { plot: { points, edges: sides.map((s) => s.edge) }, roads: result.roads, use, nearStation: !!station && station.distance <= STATION_LIMIT };
+      const project: Project = { plot: { points, edges: sides.map((s) => s.edge) }, roads: result.roads, use, bonus, nearStation: !!station && station.distance <= STATION_LIMIT };
       const solution = solve(project);
       result.project = project;
       if (solution.floors.length) result.solution = solution;

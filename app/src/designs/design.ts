@@ -21,6 +21,8 @@ export interface Design {
   /** Homes of 60 sq m or more, which each need a parking space. */
   largeRooms: number;
   roomArea: number;
+  /** Inside area of the smallest home planned. */
+  smallestHome: number;
   carsNeeded: number;
   carSpaces: number;
   /** Share of the living or working floors within 9 m of an outside wall. */

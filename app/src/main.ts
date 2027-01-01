@@ -1,8 +1,7 @@
 import { EXAMPLES } from "./app/examples";
 import { fromLink, toLink } from "./app/link";
 import { Model, type Inputs, type Result } from "./app/model";
-import type { Reveal } from "./app/rulebook";
-import { spaceWithout } from "./envelope/solve";
+import { BUILDING_STEP, stepsFor } from "./app/steps";
 import type { Ring } from "./geometry/polygon";
 import { Building } from "./scene/building";
 import { City } from "./scene/city";
@@ -12,13 +11,13 @@ import { TILT, View } from "./scene/view";
 import { HEIGHT_SOURCES, loadSite, type HeightSource } from "./site/site";
 import { PlotEditor } from "./ui/editor";
 import { Panel } from "./ui/panel";
+import { Walkthrough } from "./ui/walkthrough";
 
 /** Map: flat, for drawing. Rules: the allowed space. Design: the building. */
 type Look = "map" | "rules" | "design";
 
 const $ = <T extends HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
 const message = $("#message");
-const REVEAL_COLOURS: Record<Reveal, number> = { heightSlope: 0x7a4fd0, setbacks: 0xe2572b, far: 0x0e8f86 };
 /** If designs take longer than this, they wait for a pause in the dragging. */
 const LIVE_DESIGN_MS = 22;
 
@@ -26,12 +25,15 @@ async function start() {
   const site = await loadSite();
   const view = new View($<HTMLCanvasElement>("#view"), site.extent), city = new City(site), space = new AllowedSpace(), building = new Building(), model = new Model(site);
   const inputs: Inputs = fromLink(location.hash) ?? { points: EXAMPLES[0].points, use: "condo", sides: new Map(), roads: new Map() };
-  let result: Result, look: Look = "design", chosen = 0, chosenId = "", revealed: Reveal | undefined, designMs = 0, later = 0, lastMs = 0;
+  let result: Result, look: Look = "design", chosen = 0, chosenId = "", designMs = 0, later = 0, lastMs = 0;
 
-  const showReveal = () => {
-    space.stressAbove(revealed === "far");
-    const on = revealed && revealed !== "far" && result.project && result.solution;
-    space.reveal(on ? spaceWithout(result.project!, revealed as "setbacks" | "heightSlope", result.solution!) : undefined, revealed && REVEAL_COLOURS[revealed]);
+  /** In the Rules view the 3D shape follows the chosen step. Elsewhere it is the full allowed space. */
+  const showSpace = () => {
+    if (look !== "rules") return space.show(result.solution);
+    const steps = stepsFor(result, inputs.use, result.options[chosen]), step = steps[walk.current];
+    walk.show(steps);
+    if (step) space.step(step.after, step.before, step.colour);
+    else space.show(undefined);
   };
   const showDesigns = () => {
     const began = performance.now();
@@ -45,13 +47,11 @@ async function start() {
   const refresh = (done = true) => {
     const began = performance.now();
     result = model.evaluate(inputs);
-    space.show(result.solution);
-    showReveal();
     editor.show(result);
     clearTimeout(later);
     if (done || designMs < LIVE_DESIGN_MS) showDesigns();
-    else later = window.setTimeout(() => { showDesigns(); panel.show(result, inputs.use, chosen); view.refreshShadows(); }, 90);
-    panel.show(result, inputs.use, chosen);
+    else { applyLook(); later = window.setTimeout(() => { showDesigns(); panel.show(result, inputs, chosen); view.refreshShadows(); }, 90); }
+    panel.show(result, inputs, chosen);
     city.clear(inputs.points);
     view.refreshShadows(done ? inputs.points : undefined);
     lastMs = performance.now() - began;
@@ -60,9 +60,10 @@ async function start() {
 
   const applyLook = () => {
     const drawing = editor.isDrawing, answer = !!result?.solution;
+    if (result) showSpace();
     space.group.visible = answer && !drawing;
-    space.faint(look !== "rules" && !!result?.options.length);
-    building.group.visible = look !== "rules" && !drawing && !!result?.options.length;
+    space.faint((look !== "rules" || walk.current === BUILDING_STEP) && !!result?.options.length);
+    building.group.visible = (look !== "rules" || walk.current === BUILDING_STEP) && !drawing && !!result?.options.length;
     document.body.dataset.look = look;
     document.querySelectorAll<HTMLButtonElement>("[data-look]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.look === look)));
     view.draw();
@@ -70,7 +71,7 @@ async function start() {
   const setLook = (next: Look, turn = true) => {
     const was = look;
     look = next;
-    if (next !== "rules" && revealed) { revealed = undefined; panel.markRevealed(undefined); showReveal(); }
+    if (next === "rules") panel.openRules(); else walk.stop();
     if (turn && (was === "map") !== (next === "map")) view.turn(next === "map" ? "map" : "3d");
     applyLook();
     view.refreshShadows();
@@ -86,6 +87,7 @@ async function start() {
     frame(instant);
   };
 
+  const walk = new Walkthrough($("#steps"), () => { applyLook(); view.refreshShadows(); });
   let before: Look = "design";
   const editor = new PlotEditor(view, $("#overlay"), {
     change(points, remap, done) {
@@ -106,6 +108,8 @@ async function start() {
   });
   const panel = new Panel($("#panel"), $("#designs"), {
     use(use) { inputs.use = use; refresh(); },
+    bonus(share) { inputs.bonus = share; refresh(); },
+    step(i) { walk.stop(); walk.current = i; setLook("rules"); },
     side(index, kind) {
       if (kind === "auto") inputs.sides.delete(index);
       else inputs.sides.set(index, kind === "road" ? { kind, road: `side-${index}` } : kind === "canal" ? { kind, width: 10 } : { kind });
@@ -120,12 +124,11 @@ async function start() {
       editor.start();
     },
     example(i) { if (editor.isDrawing) editor.cancel(); open(EXAMPLES[i].points); },
-    reveal(rule) { revealed = rule; if (rule && look !== "rules") { const keep = rule; setLook("rules"); revealed = keep; panel.markRevealed(keep); } showReveal(); view.draw(); },
     choose(i) {
       chosen = i;
       chosenId = result.options[i].design.id;
       building.show(result.options[i].design, inputs.use);
-      panel.show(result, inputs.use, chosen);
+      panel.show(result, inputs, chosen);
       if (look !== "design") setLook("design"); else { applyLook(); view.refreshShadows(); }
     },
   }, EXAMPLES.map((e) => e.name));
@@ -183,7 +186,7 @@ async function start() {
   addEventListener("hashchange", () => {
     const linked = fromLink(location.hash);
     if (!linked || toLink(linked) === toLink(inputs)) return;
-    Object.assign(inputs, linked);
+    Object.assign(inputs, { bonus: 0 }, linked);
     open(linked.points, true);
   });
 

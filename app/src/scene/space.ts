@@ -22,25 +22,24 @@ export class AllowedSpace {
   }
 
   show(solution: Solution | undefined) {
+    this.ghost.visible = this.ghostLines.visible = false;
     const used = solution?.floors.length ?? 0, all = solution?.space ?? [];
     this.replace(this.solid, this.lines, all.slice(0, used), 1);
     this.replace(this.above, this.aboveLines, all.slice(used), 4);
     this.group.visible = used > 0;
   }
 
-  /** Shows, in colour, the space there would be without one rule. */
-  reveal(floors: Floor[] | undefined, colour = 0) {
-    this.ghost.visible = this.ghostLines.visible = !!floors;
-    if (!floors) return;
-    this.ghost.material.color.setHex(colour);
-    this.ghostLines.material.color.setHex(colour);
-    this.replace(this.ghost, this.ghostLines, floors, 2);
-  }
-
-  /** Brightens the space above the floor area limit. */
-  stressAbove(on: boolean) {
-    this.above.material.opacity = on ? 0.2 : 0.05;
-    this.aboveLines.material.opacity = on ? 0.6 : 0.22;
+  /** One step of the walkthrough: what is left, and in colour what the rule has just cut away. */
+  step(after: Floor[], before: Floor[] | undefined, colour: number) {
+    this.ghost.visible = this.ghostLines.visible = !!before;
+    if (before) {
+      this.ghost.material.color.setHex(colour);
+      this.ghostLines.material.color.setHex(colour);
+      this.replace(this.ghost, this.ghostLines, before, Math.max(1, Math.round(before.length / 8)));
+    }
+    this.replace(this.solid, this.lines, after, 1);
+    this.replace(this.above, this.aboveLines, [], 1);
+    this.group.visible = after.length > 0;
   }
 
   /** In the design view only a fine outline of the allowed space stays. */

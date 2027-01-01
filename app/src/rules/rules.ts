@@ -31,11 +31,18 @@ export const SOURCES = {
   bigSetback: { title: "High-rise or extra-large setback", says: "6 m from every boundary and road", clause: "3 and 4", document: MR_33 },
   bigRoad: { title: "Road needed for a large building", says: "23 m tall or 10,000 sq m needs 12 m of frontage on a road at least 10 m wide. Above 30,000 sq m, 18 m wide", clause: "2", document: MR_33 },
   officeRoad: { title: "Road needed for a large office", says: "Above 10,000 sq m needs a 12 m road, or a station within 500 m", clause: "17(10)", document: PLAN_2013 },
+  hotelRoad: { title: "Road needed for a larger hotel", says: "More than 80 rooms needs a 12 m road, or a station within 500 m", clause: "17(8)", document: PLAN_2013 },
+  bonus: { title: "Floor area bonus", says: "Up to 20% more floor area for storing rainwater, a certified green building, or low-cost homes", clause: "51 to 57", document: PLAN_2013 },
+  fireLane: { title: "Fire lane", says: "A clear road 6 m wide all round a high-rise or extra-large building", clause: "3", document: MR_33 },
+  homeSize: { title: "Smallest home", says: "At least 20 sq m inside each home", clause: "19", document: MR_55 },
   access: { title: "Fire engine access", says: "The land from the road to a large building must be at least 12 m wide and clear", clause: "2", document: MR_33 },
   front: { title: "Front of the building", says: "An eighth of the outside wall faces a road within 20 m, or there is 12 m of open space in front (6 m up to 3 floors)", clause: "52(6) and 53", document: BMA_2001 },
   parking: { title: "Parking", says: "Homes of 60 sq m or more: 1 each. Offices: 1 per 60 sq m. Hotels: by room count. Any large building: at least 1 per 120 sq m", clause: "83 to 85", document: BMA_2001, ourReading: "We allow 30 sq m of floor area per car, ramps included." },
   storey: { title: "Floor to floor height", says: "At least 2.6 m for homes and hotel rooms, 3.0 m for offices", clause: "22", document: MR_55 },
 } satisfies Record<string, RuleSource>;
+
+/** "clause 17(1)" or "clauses 3 and 4". */
+export const clauseText = (s: RuleSource) => `${/ and | to /.test(s.clause) ? "clauses" : "clause"} ${s.clause}`;
 
 export const FAR_MAX = 8;
 export const OPEN_SPACE_RATIO = 0.04;
@@ -51,6 +58,12 @@ export const HUGE_AREA = 30_000;
 export const HUGE_ROAD = 18;
 
 export const OFFICE_AREA = 10_000;
+export const HOTEL_ROOMS = 80;
+export const HOTEL_ROAD = 12;
+/** All bonuses together may add this much. */
+export const BONUS_MAX = 0.2;
+/** Rainwater storage that earns 5% more floor area: 1 cubic metre for every 50 sq m of plot. More storage earns more, in proportion. */
+export const rainwaterFor = (bonus: number, plotArea: number) => (plotArea / 50) * (bonus / 0.05);
 export const OFFICE_ROAD = 12;
 export const TWO_ROAD_LIMIT = 60;
 

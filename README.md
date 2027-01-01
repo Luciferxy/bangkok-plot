@@ -4,6 +4,8 @@ Draw a plot in Bangkok zone R10-4 (Sukhumvit, Asok to Thong Lo). See what the bu
 
 **Live: https://bangkok-plot.at-christmas.workers.dev**
 
+Three views: **Map** to draw, **Rules** to watch each rule cut the space one step at a time, **Design** to compare buildings.
+
 ## Run it
 
 ```bash

@@ -5,6 +5,7 @@ import { EXAMPLES } from "../src/app/examples";
 import { fromLink, toLink } from "../src/app/link";
 import { Model, mostFloorArea, type Inputs } from "../src/app/model";
 import { rulesFor } from "../src/app/rulebook";
+import { stepsFor } from "../src/app/steps";
 import { generate } from "../src/designs/generate";
 import { solve, spaceWithout, type Project } from "../src/envelope/solve";
 import { contains, type EdgeKind, type Road } from "../src/geometry/plot";
@@ -89,9 +90,13 @@ test("hundreds of plots in the real zone, all the way to 3D", () => {
     expect(result.solution || result.problem).toBeTruthy();
     if (!result.solution) continue;
     answers++;
-    for (const row of rulesFor(result, use)) expect(`${row.title} ${row.value}`).not.toMatch(/NaN|Infinity|undefined/);
+    for (const row of rulesFor(result, use, options[0]).flatMap((g) => g.rows)) expect(`${row.title} ${row.value} ${row.note ?? ""} ${row.now?.text ?? ""}`).not.toMatch(/NaN|Infinity|undefined/);
+    const steps = stepsFor(result, use, options[0]);
+    expect(steps).toHaveLength(7);
+    for (const s of steps) { expect(`${s.value} ${s.text} ${s.effect}`).not.toMatch(/NaN|Infinity|undefined/); expect(s.after.length).toBeGreaterThan(0); }
+    expect(steps[5].after.reduce((t, f) => t + f.allowedArea, 0)).toBeGreaterThan(result.solution.floorArea * 0.97);
     expect(mostFloorArea(result)).toBeLessThanOrEqual(8 * result.area + 0.01);
-    for (const rule of ["setbacks", "heightSlope"] as const) expect(spaceWithout(result.project!, rule, result.solution).length).toBeGreaterThan(0);
+    for (const rule of ["setbacks", "heightSlope"] as const) expect(spaceWithout(result.project!, [rule], result.solution).length).toBeGreaterThan(0);
     if (result.solution.floorArea > 2500 && options.length < 2) few.push(`${use} ${Math.round(result.area)} sq m, ceiling ${Math.round(result.solution.floorArea)}: ${options.length}`);
     for (const o of options) { everything({ ...result.project! }); void o; break; }
     built += options.length;
@@ -105,7 +110,7 @@ test("hundreds of plots in the real zone, all the way to 3D", () => {
 describe("links", () => {
   test("open exactly what was shared", () => {
     for (const { points } of EXAMPLES) {
-      const inputs: Inputs = { points, use: "hotel", sides: new Map([[1, { kind: "canal", width: 9 }]]), roads: new Map([["Soi Sukhumvit 31", { width: 12, runsThrough: true }]]) };
+      const inputs: Inputs = { points, use: "hotel", bonus: 0.15, sides: new Map([[1, { kind: "canal", width: 9 }]]), roads: new Map([["Soi Sukhumvit 31", { width: 12, runsThrough: true }]]) };
       expect(fromLink(toLink(inputs))).toEqual(inputs);
     }
   });

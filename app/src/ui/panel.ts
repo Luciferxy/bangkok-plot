@@ -1,8 +1,9 @@
-import { mostFloorArea, STATION_LIMIT, type Result, type Side } from "../app/model";
-import { needsEnvironmentalReport, rulesFor, type Reveal } from "../app/rulebook";
+import { mostFloorArea, STATION_LIMIT, type Inputs, type Result, type Side } from "../app/model";
+import { needsEnvironmentalReport, rulesFor } from "../app/rulebook";
+import { farLimit } from "../envelope/solve";
 import { ROOMS } from "../designs/design";
 import type { LimitId, Solution } from "../envelope/solve";
-import { SOURCES, type BuildingUse, type RuleSource } from "../rules/rules";
+import { clauseText, SOURCES, type BuildingUse, type RuleSource } from "../rules/rules";
 
 export interface PanelEvents {
   use(use: BuildingUse): void;
@@ -11,12 +12,14 @@ export interface PanelEvents {
   runsThrough(id: string, yes: boolean): void;
   draw(): void;
   example(index: number): void;
-  reveal(rule: Reveal | undefined): void;
+  bonus(share: number): void;
+  /** Show one rule in the walkthrough. */
+  step(index: number): void;
   choose(index: number): void;
 }
 
 const LIMITS: Record<LimitId, { name: string; why(s: Solution): string; source: RuleSource }> = {
-  far: { name: "Floor area ratio", why: () => "You have reached 8 times the plot area, the most this zone allows.", source: SOURCES.far },
+  far: { name: "Floor area ratio", why: () => "You have used all the floor area this zone allows.", source: SOURCES.far },
   openSpace: { name: "Open space", why: () => "The building cannot cover more ground.", source: SOURCES.openMinimum },
   heightSlope: { name: "Height slope from the road", why: () => "Upper floors are cut back, because height is limited to twice the distance to the far side of the road.", source: SOURCES.heightSlope },
   setbacks: { name: "Setbacks", why: () => "The strips kept clear along the sides use up the plot.", source: SOURCES.neighbour },
@@ -30,13 +33,12 @@ const atMost = (n: number) => Math.floor(n + 1e-6).toLocaleString("en");
 const safe = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 /** Thai land is sold in rai, ngan and square wah: 1 rai = 4 ngan = 400 sq wah = 1,600 sq m. */
 const thaiArea = (m2: number) => { const wah = Math.round(m2 / 4); return `${Math.floor(wah / 400)}-${Math.floor((wah % 400) / 100)}-${wah % 100} rai`; };
-const link = (s: RuleSource) => `<a href="${s.document.url}" target="_blank" rel="noopener">${s.document.name}, clause ${s.clause}</a>`;
+const link = (s: RuleSource) => `<a href="${s.document.url}" target="_blank" rel="noopener">${s.document.name}, ${clauseText(s)}</a>`;
 
 export class Panel {
   private readonly part: Record<"results" | "checks" | "rules" | "sides", HTMLElement>;
   private shape = "";
   private written = new WeakMap<HTMLElement, string>();
-  private revealed?: Reveal;
 
   constructor(private readonly root: HTMLElement, private readonly cards: HTMLElement, private readonly events: PanelEvents, examples: string[]) {
     root.innerHTML = `
@@ -48,6 +50,7 @@ export class Panel {
       <section>
         <h2>Building type</h2>
         <div class="choice" role="radiogroup" aria-label="Building type">${(["condo", "office", "hotel"] as const).map((u) => `<label><input type="radio" name="use" value="${u}"><span>${u[0].toUpperCase() + u.slice(1)}</span></label>`).join("")}</div>
+        <label class="bonus">Floor area bonus <select data-bonus>${[0, 5, 10, 15, 20].map((b) => `<option value="${b}">${b ? `+${b}%` : "None"}</option>`).join("")}</select></label>
       </section>
       <section class="results" aria-live="polite"></section>
       <details class="fold" open><summary>Sides of the plot</summary><div class="sides"></div></details>
@@ -58,12 +61,13 @@ export class Panel {
     this.part = { results: find(".results"), sides: find(".sides"), checks: find(".checks > div"), rules: find(".rules > div") };
     find("[data-draw]").addEventListener("click", () => events.draw());
     root.querySelectorAll<HTMLButtonElement>("[data-example]").forEach((b) => b.addEventListener("click", () => events.example(Number(b.dataset.example))));
+    find("[data-bonus]").addEventListener("change", (e) => events.bonus(Number((e.target as HTMLSelectElement).value) / 100));
     root.querySelectorAll<HTMLInputElement>("[name=use]").forEach((r) => r.addEventListener("change", () => events.use(r.value as BuildingUse)));
     this.part.sides.addEventListener("change", (e) => this.sideChanged(e.target as HTMLInputElement | HTMLSelectElement));
     this.part.sides.addEventListener("input", (e) => { const t = e.target as HTMLInputElement; if (t.dataset.width) this.sideChanged(t); });
     this.part.rules.addEventListener("click", (e) => {
-      const b = (e.target as HTMLElement).closest<HTMLButtonElement>("[data-reveal]");
-      if (b) { const rule = b.dataset.reveal as Reveal; this.markRevealed(this.revealed === rule ? undefined : rule); events.reveal(this.revealed); }
+      const b = (e.target as HTMLElement).closest<HTMLButtonElement>("[data-show]");
+      if (b) events.step(Number(b.dataset.show));
     });
     cards.addEventListener("click", (e) => { const b = (e.target as HTMLElement).closest<HTMLButtonElement>("[data-card]"); if (b) events.choose(Number(b.dataset.card)); });
   }
@@ -75,25 +79,24 @@ export class Panel {
     where.innerHTML = html;
   }
 
-  markRevealed(rule: Reveal | undefined) {
-    this.revealed = rule;
-    this.part.rules.querySelectorAll<HTMLButtonElement>("[data-reveal]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.reveal === rule)));
-  }
-
-  openChecks() { (this.root.querySelector(".checks") as HTMLDetailsElement).open = true; }
+  openRules() { (this.root.querySelector(".rules") as HTMLDetailsElement).open = true; }
 
   drawing(on: boolean) {
     this.root.classList.toggle("is-drawing", on);
     this.root.querySelector("[data-draw]")!.textContent = on ? "Cancel drawing" : "Draw my plot";
   }
 
-  show(r: Result, use: BuildingUse, chosen: number) {
+  show(r: Result, { use, bonus = 0 }: Inputs, chosen: number) {
+    this.root.querySelector<HTMLSelectElement>("[data-bonus]")!.value = String(Math.round(bonus * 100));
     this.root.querySelector<HTMLInputElement>(`[name=use][value=${use}]`)!.checked = true;
+    const option = r.options[chosen];
     this.write(this.part.results, (r.solution ? this.answer(r, r.solution) : `<div class="problem"><strong>No answer yet</strong><p>${safe(r.problem ?? "")}</p></div>`) + r.warnings.map((w) => `<p class="warning">${safe(w)}</p>`).join(""));
-    this.write(this.part.rules, rulesFor(r, use).map((rule) => `<div class="rule"><div><b>${safe(rule.title)}</b><span>${safe(rule.value)}</span></div>${rule.note ? `<p>${safe(rule.note)}</p>` : ""}${link(rule.source)}${rule.reveal ? `<button type="button" data-reveal="${rule.reveal}" aria-pressed="${this.revealed === rule.reveal}">Show what it takes away</button>` : ""}</div>`).join("") || "<p>Nothing to show until the plot has an answer.</p>");
+    this.write(this.part.rules, rulesFor(r, use, option).map((g) => `<h3>${g.title}</h3>` + g.rows.map((rule) => `<div class="rule"><div><b>${safe(rule.title)}</b><span>${safe(rule.value)}</span></div>
+      ${rule.now ? `<div class="now ${rule.now.pass ? "yes" : "no"}"><span>This design</span><span>${safe(rule.now.text)}</span></div>` : ""}${rule.note ? `<p>${safe(rule.note)}</p>` : ""}
+      <div class="rule-foot">${rule.source ? link(rule.source) : "<span></span>"}${rule.step !== undefined ? `<button type="button" data-show="${rule.step}">Show</button>` : ""}</div></div>`).join("")).join("") || "<p>Nothing to show until the plot has an answer.</p>");
     this.showSides(r.sides);
 
-    const option = r.options[chosen], words = ROOMS[use];
+    const words = ROOMS[use];
     this.write(this.cards, r.options.map(({ design: d, checks }, i) => `
       <button type="button" class="card" data-card="${i}" role="radio" aria-checked="${i === chosen}">
         <strong>${d.name}</strong><span class="idea">${d.idea}</span>
@@ -115,11 +118,11 @@ export class Panel {
   }
 
   private answer(r: Result, s: Solution): string {
-    const first = s.limits[0], limit = first && LIMITS[first.rule], most = mostFloorArea(r), ratio = most / r.area, best = Math.max(0, ...r.options.map((o) => o.design.floorArea));
+    const first = s.limits[0], limit = first && LIMITS[first.rule], cap = r.project ? farLimit(r.project) : 8, most = mostFloorArea(r), ratio = most / r.area, best = Math.max(0, ...r.options.map((o) => o.design.floorArea));
     return `
       <div class="headline"><strong>${atMost(most)}</strong> <span>sq m, the legal ceiling</span></div>
-      <div class="bar" role="img" aria-label="Floor area ratio ${ratio.toFixed(1)} of 8"><i style="width:${Math.min(100, (ratio / 8) * 100).toFixed(1)}%"></i></div>
-      <p class="bar-note"><span>Ratio ${ratio.toFixed(1)}</span><span>Limit 8</span></p>
+      <div class="bar" role="img" aria-label="Floor area ratio ${ratio.toFixed(1)} of ${cap.toFixed(1)}"><i style="width:${Math.min(100, (ratio / cap) * 100).toFixed(1)}%"></i></div>
+      <p class="bar-note"><span>Ratio ${ratio.toFixed(1)}</span><span>Limit ${Number(cap.toFixed(1))}</span></p>
       ${best ? `<p class="best"><b>${atMost(best)} sq m</b> in the largest design below.${best < most * 0.97 ? " The rest is lost to planted ground, the fire lane, parking and floors too small to use." : ""}</p>` : ""}
       ${limit ? `<div class="limit"><h3>What stops you</h3><strong>${limit.name}</strong><p>${safe(limit.why(s))}</p>${first.rule !== "far" ? `<p>Without this rule: <b>+${whole(first.gain)} sq m</b></p>` : ""}${link(limit.source)}</div>` : ""}
       <dl>

@@ -46,7 +46,8 @@ export function checkDesign(project: Project, design: Design): Check[] {
   // Whole-plot totals. Upper floors that overhang would cover more land, so they must sit inside the ground floor.
   const overhang = floors.some((f) => f.outline.flat().some((p) => !inside(base, p) && gap([[p, p, p]], base.flatMap(sides)) > TOLERANCE));
   const open = overhang ? 0 : plotArea - area(base), share = project.use === "office" ? 0.1 : 0.3, openNeed = Math.max(share * plotArea, 0.04 * total);
-  add("far", SOURCES.far, `at most ${sq(8 * plotArea)}`, `${sq(total)} (${(total / plotArea).toFixed(2)} : 1)`, total <= 8 * plotArea + 0.5);
+  const ratio = 8 * (1 + Math.min(0.2, Math.max(0, project.bonus ?? 0)));
+  add("far", SOURCES.far, `at most ${sq(ratio * plotArea)}`, `${sq(total)} (${(total / plotArea).toFixed(2)} : 1)`, total <= ratio * plotArea + 0.5);
   add("open", 0.04 * total > share * plotArea ? SOURCES.openRatio : SOURCES.openMinimum, `at least ${sq(openNeed)}`, sq(open), open >= openNeed - 0.5, "Open space");
   // Far from the walls is not enough: planting drawn over the whole building is also far from its walls.
   const planted = area(design.planting), plantingClear = design.planting.length === 0 || (!base.some((r) => r.some((p) => inside(design.planting, p))) && gap(design.planting, base.flatMap(sides)) >= (big ? 6 : 1) - 0.05 && design.planting.flat().every((p) => inside([plot.points], p) || gap([[p, p, p]], sides(plot.points)) < 0.05));
@@ -97,12 +98,14 @@ export function checkDesign(project: Project, design: Design): Check[] {
     add("small", SOURCES.bigRoad, "under 23 m and under 10,000 sq m", `${m(height)}, ${sq(total)}`, height < 23 && total < 10000, "Stays a small building");
   }
   if (project.use === "office" && total > 10000) add("office", SOURCES.officeRoad, "12 m road, or station within 500 m", project.nearStation ? "station nearby" : roadFor(12) ? "12 m road" : "neither", !!project.nearStation || !!roadFor(12));
+  if (project.use === "hotel" && design.rooms > 80) add("hotel", SOURCES.hotelRoad, "12 m road, or station within 500 m", project.nearStation ? "station nearby" : roadFor(12) ? "12 m road" : "neither", !!project.nearStation || !!roadFor(12));
   add("front", SOURCES.front, ...frontSpace(base, fronts.flatMap((f) => f.segments), sides(plot.points), floors.length));
 
   // Inside the building.
   const capacity = design.carSpaces, spaceArea = floors.filter((f) => f.kind === "parking").reduce((t, f) => t + area(f.outline), 0) + area(base) * 0.5;
   const cars = carsNeeded(project.use, design.rooms, design.largeRooms, floors.filter((f) => f.kind === "rooms").reduce((t, f) => t + area(f.outline), 0), total, height);
   add("cars", SOURCES.parking, `${cars} spaces`, `${capacity} spaces`, capacity >= cars && capacity <= spaceArea / 30 + 1);
+  if (project.use === "condo") add("home", SOURCES.homeSize, "at least 20 sq m", `${design.smallestHome} sq m`, design.smallestHome >= 20);
   const least = Math.min(...floors.filter((f) => f.kind === "rooms").map((f) => f.top - f.bottom)), leastNeed = project.use === "office" ? 3 : 2.6;
   add("storey", SOURCES.storey, `at least ${leastNeed.toFixed(1)} m`, `${least.toFixed(1)} m`, least >= leastNeed - 1e-9);
   return checks;

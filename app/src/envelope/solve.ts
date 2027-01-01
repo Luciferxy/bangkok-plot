@@ -183,6 +183,20 @@ function slicesFor(site: Site, size: Envelope["size"], height: number, count: nu
 const qualifying = (site: Site, roadWidth: number) =>
   site.fronts.some(({ front }) => front.length >= R.BIG_FRONTAGE - 1e-9 && front.road.width >= roadWidth && front.road.runsThrough);
 
+/** Why no road here counts as this wide, in plain words. Only for a width that does not qualify. */
+function whyNot(site: Site, roadWidth: number): string {
+  const wide = site.fronts.filter(({ front }) => front.road.width >= roadWidth);
+  if (wide.length === 0) return `No road here is ${roadWidth} m wide.`;
+  if (!wide.some(({ front }) => front.length >= R.BIG_FRONTAGE - 1e-9)) return `Less than ${R.BIG_FRONTAGE} m of the plot faces the wide road.`;
+  return `The road does not stay ${R.BIG_ROAD} m wide up to the next wide road.`;
+}
+
+/** Why a hotel here may not have more than 80 rooms, or nothing if it may. */
+export function hotelBlockedBy(project: Project): string | undefined {
+  const site = readSite(project);
+  return site.use === "hotel" && !site.nearStation && !qualifying(site, R.HOTEL_ROAD) ? whyNot(site, R.HOTEL_ROAD) : undefined;
+}
+
 function solveWith(site: Site, ignore: Ignore): Envelope {
   const officeCap = site.use === "office" && !site.nearStation && !ignore.has("officeRoad") && !qualifying(site, R.OFFICE_ROAD) ? R.OFFICE_AREA : Infinity;
   const options: Envelope[] = [];
@@ -248,12 +262,6 @@ export function solve(project: Project): Solution {
     .sort((a, b) => b.gain - a.gain);
 
   const bigAllowed = qualifying(site, R.BIG_ROAD);
-  const bigBlockedBy: string[] = [];
-  if (!bigAllowed) {
-    const wide = site.fronts.filter(({ front }) => front.road.width >= R.BIG_ROAD);
-    if (wide.length === 0) bigBlockedBy.push(`No road here is ${R.BIG_ROAD} m wide.`);
-    else if (!wide.some(({ front }) => front.length >= R.BIG_FRONTAGE - 1e-9)) bigBlockedBy.push(`Less than ${R.BIG_FRONTAGE} m of the plot faces the wide road.`);
-    else bigBlockedBy.push(`The road does not stay ${R.BIG_ROAD} m wide up to the next wide road.`);
-  }
+  const bigBlockedBy = bigAllowed ? [] : [whyNot(site, R.BIG_ROAD)];
   return { ...best, limits, bigAllowed, bigBlockedBy };
 }

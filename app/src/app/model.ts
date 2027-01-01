@@ -1,8 +1,8 @@
 import { generate, type Option } from "../designs/generate";
-import { solve, type Project, type Solution } from "../envelope/solve";
+import { hotelBlockedBy, solve, type Project, type Solution } from "../envelope/solve";
 import { contains, type EdgeKind, type Road } from "../geometry/plot";
 import { distanceToSegment, polygonArea, segmentsTouch, type Point, type Ring } from "../geometry/polygon";
-import type { BuildingUse } from "../rules/rules";
+import { HOTEL_ROOMS, type BuildingUse } from "../rules/rules";
 import { SideFinder, type SideGuess } from "../site/sides";
 import type { Site } from "../site/site";
 
@@ -27,12 +27,17 @@ export interface Result {
   /** Exactly what was asked of the rules, for the designs to work from. */
   project?: Project;
   options: Option[];
+  /** False while the designs are still to be worked out. */
+  designed: boolean;
   /** Why there is no answer, in words for the user. */
   problem?: string;
   warnings: string[];
   station?: { name: string; distance: number };
+  /** Set when the 80-room rule is what keeps this hotel small: why it applies, and the largest hotel without it. */
+  hotelLimit?: { reason: string; rooms: number; floorArea: number };
 }
 
+const largestOf = (options: Option[]) => options.map((o) => o.design).sort((a, b) => b.floorArea - a.floorArea)[0];
 const ZONE_EDGE = 20;
 export const STATION_LIMIT = 500;
 const pairs = (ring: Ring) => ring.map((p, i): [Point, Point] => [p, ring[(i + 1) % ring.length]]);
@@ -87,7 +92,7 @@ export class Model {
       }
     });
 
-    const result: Result = { area: polygonArea(points), sides, roads: [...roads.values()], warnings, station, options: [] };
+    const result: Result = { area: polygonArea(points), sides, roads: [...roads.values()], warnings, station, options: [], designed: false };
     try {
       const project: Project = { plot: { points, edges: sides.map((s) => s.edge) }, roads: result.roads, use, bonus, nearStation: !!station && station.distance <= STATION_LIMIT };
       const solution = solve(project);
@@ -100,9 +105,20 @@ export class Model {
     return result;
   }
 
-  /** Adds the designs. Separate from the rules, so a slow computer can show the allowed space first. */
-  design(result: Result): Option[] {
-    return (result.options = result.project && result.solution ? generate(result.project, result.solution).options : []);
+  /** Adds the designs. Separate from the rules, so a slow computer can show the allowed space first. `quick` is for while the plot is being dragged. */
+  design(result: Result, quick = false): Option[] {
+    const { project, solution } = result;
+    result.hotelLimit = undefined;
+    result.designed = true;
+    if (!project || !solution) return (result.options = []);
+    result.options = generate(project, solution, quick).options;
+    const reason = hotelBlockedBy(project);
+    if (reason) {
+      // For a hotel, a station close by lifts this one rule and no other. So this is the same plot without it.
+      const free = largestOf(generate({ ...project, nearStation: true }, solution, quick).options), now = largestOf(result.options);
+      if (free && now && free.floorArea > now.floorArea + 1 && free.rooms > HOTEL_ROOMS) result.hotelLimit = { reason, rooms: free.rooms, floorArea: free.floorArea };
+    }
+    return result.options;
   }
 }
 

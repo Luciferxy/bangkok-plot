@@ -8,6 +8,7 @@ import { generate } from "../src/designs/generate";
 import { solve, type Project } from "../src/envelope/solve";
 import type { EdgeKind, Road } from "../src/geometry/plot";
 import type { Point, Region, Ring } from "../src/geometry/polygon";
+import { BONUS_STEPS } from "../src/rules/rules";
 import { readSite } from "../src/site/site";
 
 const N: EdgeKind = { kind: "neighbour" }, F: EdgeKind = { kind: "road", road: "front" };
@@ -94,6 +95,23 @@ describe("rules about use and bonus", () => {
     const p = big("condo", road(40), { bonus: 0.2 }), d = run(p).options.find((o) => o.design.floorArea > 8.1 * 3000)!.design;
     expect(failed({ ...p, bonus: 0 }, d)).toContain("far");
   });
+  test("a bigger bonus never makes the ceiling or the largest design smaller", () => {
+    const largest = (p: Project) => Math.max(0, ...run(p).options.map((o) => o.design.floorArea)), model = new Model(readSite(JSON.parse(text)));
+    const plots: [string, Project][] = EXAMPLES.flatMap((e) => (["condo", "office", "hotel"] as const).map((use): [string, Project] => [`${e.name} ${use}`, model.evaluate({ points: e.points, use, sides: new Map(), roads: new Map() }).project!]));
+    for (const use of ["condo", "office", "hotel"] as const) for (const [w, d] of [[20, 35], [30, 40], [40, 60], [55, 45], [80, 70]]) for (const width of [8, 11, 20, 40]) plots.push([`${w} x ${d}, ${width} m road, ${use}`, plain(w, d, road(width), { use })]);
+    let helped = 0;
+    for (const [name, p] of plots) {
+      let ceiling = 0, design = 0;
+      for (const bonus of BONUS_STEPS) {
+        const now = { ...p, bonus }, top = solve(now).floorArea, best = largest(now);
+        expect(top, `${name}, ceiling at ${bonus}`).toBeGreaterThanOrEqual(ceiling - 0.01);
+        expect(best, `${name}, design at ${bonus}`).toBeGreaterThanOrEqual(design - 0.01);
+        if (bonus && best > design + 1) helped++;
+        ceiling = top; design = best;
+      }
+    }
+    expect(helped).toBeGreaterThan(20);
+  }, 20000);
   test("homes under 20 sq m are refused", () => { const p = big("condo", road(30)), d = run(p).options[0].design; expect(failed(p, { ...d, smallestHome: 18 })).toContain("home"); });
 });
 

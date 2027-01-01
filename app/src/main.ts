@@ -35,13 +35,13 @@ async function start() {
     if (step) space.step(step.after, step.before, step.colour);
     else space.show(undefined);
   };
-  const showDesigns = () => {
+  const showDesigns = (quick = false) => {
     const began = performance.now();
-    model.design(result);
+    model.design(result, quick);
     // Stay on the same kind of design while the plot changes, if it still exists.
     chosen = Math.max(0, result.options.findIndex((o) => o.design.id === chosenId));
     building.show(result.options[chosen]?.design, inputs.use);
-    designMs = designMs * 0.6 + (performance.now() - began) * 0.4;
+    if (quick) designMs = designMs * 0.6 + (performance.now() - began) * 0.4;
     applyLook();
   };
   const refresh = (done = true) => {
@@ -49,8 +49,8 @@ async function start() {
     result = model.evaluate(inputs);
     editor.show(result);
     clearTimeout(later);
-    if (done || designMs < LIVE_DESIGN_MS) showDesigns();
-    else { applyLook(); later = window.setTimeout(() => { showDesigns(); panel.show(result, inputs, chosen); view.refreshShadows(); }, 90); }
+    if (done || designMs < LIVE_DESIGN_MS) showDesigns(!done);
+    else { applyLook(); later = window.setTimeout(() => { showDesigns(true); panel.show(result, inputs, chosen); view.refreshShadows(); }, 90); }
     panel.show(result, inputs, chosen);
     city.clear(inputs.points);
     view.refreshShadows(done ? inputs.points : undefined);

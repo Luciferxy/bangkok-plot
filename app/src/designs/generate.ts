@@ -1,7 +1,7 @@
 import { briefFor, type Brief, type Project, type Solution } from "../envelope/solve";
 import { bestRectangle, shorten } from "../geometry/rectangle";
 import { cutAway, inset, overlap, plainer, regionArea, signedArea, stripAround, type Point, type Region } from "../geometry/polygon";
-import { BIG_SETBACK, FLOOR_HEIGHT, OPEN_SPACE_RATIO, openSpaceMinimum } from "../rules/rules";
+import { BIG_SETBACK, BONUS_STEPS, FAR_MAX, FLOOR_HEIGHT, OPEN_SPACE_RATIO, openSpaceMinimum } from "../rules/rules";
 import { carsNeeded, checkDesign, frontSpace, type Check } from "./check";
 import { AREA_PER_CAR, DAYLIGHT_DEPTH, PARAPET, ROOMS, type Design, type DesignFloor } from "./design";
 
@@ -32,6 +32,14 @@ function plantable(brief: Brief, base: Region, big: boolean): Region {
 /** Pulls the ground floor in until the plot keeps enough open and planted land. */
 function fitBase(brief: Brief, allowed: Region, floorArea: number, big: boolean): Region | undefined {
   const open = Math.max(openSpaceMinimum(brief.use) * brief.area, OPEN_SPACE_RATIO * floorArea) * 1.002;
+  const known = bases.get(allowed) ?? bases.set(allowed, new Map()).get(allowed)!;
+  if (!known.has(open)) known.set(open, pullIn(brief, allowed, open, big));
+  return known.get(open);
+}
+/** Ground floors already worked out. Every plan starts from the same one. A piece of land belongs to one size of building. */
+const bases = new WeakMap<Region, Map<number, Region | undefined>>();
+
+function pullIn(brief: Brief, allowed: Region, open: number, big: boolean): Region | undefined {
   const fits = (r: Region) => area(r) <= brief.area - open && area(plantable(brief, r, big)) >= open / 2;
   const start = largest(allowed);
   if (!start.length) return undefined;
@@ -69,10 +77,10 @@ function withFront(brief: Brief, allowed: Region, shape: (allowed: Region) => Re
 interface Plan { id: Design["id"]; name: string; idea: string; base(allowed: Region, big: boolean): Region | undefined; /** The upper floors, given the land they may use and how much area is left. */ tower(stack: Stack): Region[]; /** Stay under this floor area and height, with only small homes. */ modest?: { area: number; height: number } }
 interface Stack { brief: Brief; base: Region; from: number; storey: number; most: number; left: number; height: number; big: boolean }
 
-const lands = new WeakMap<Brief, Map<string, Region>>();
+const lands = new WeakMap<Brief["at"], Map<string, Region>>();
 /** The land a floor may use, remembered because every design asks for the same heights. */
-function land(s: Stack, top: number): Region {
-  const known = lands.get(s.brief) ?? lands.set(s.brief, new Map()).get(s.brief)!, key = top.toFixed(2);
+function land(s: Pick<Stack, "brief" | "height">, top: number): Region {
+  const known = lands.get(s.brief.at) ?? lands.set(s.brief.at, new Map()).get(s.brief.at)!, key = `${s.height}/${top.toFixed(2)}`;
   return known.get(key) ?? known.set(key, plainer(s.brief.at(s.height, top + PARAPET))).get(key)!;
 }
 
@@ -148,7 +156,7 @@ function make(plan: Plan, whole: Brief, size: Design["size"]): Design | undefine
   for (let parking = 0; parking <= 14; parking++) {
     const from = ground + parking * PARKING_FLOOR, most = Math.min(MAX_FLOORS, Math.floor((limit - from) / storey));
     if (most < 1) break;
-    const base = withFront(brief, plainer(brief.at(target, from + PARAPET)), (allowed) => { const fitted = fitBase(brief, allowed, brief.cap, big); return fitted && plan.base(fitted, big); });
+    const base = withFront(brief, land({ brief, height: target }, from), (allowed) => { const fitted = fitBase(brief, allowed, brief.cap, big); return fitted && plan.base(fitted, big); });
     if (!base || area(base) < plate(big) || !wide(base, MIN_WIDTH)) break;
     const each = area(base), left = brief.cap - each * (1 + parking);
     if (left < plate(big)) break;
@@ -178,17 +186,37 @@ function make(plan: Plan, whole: Brief, size: Design["size"]): Design | undefine
   return result;
 }
 
+/**
+ * The floor areas to design for, largest first. A design made for the full allowance keeps open land and parking for all of it,
+ * even if the height slope stops it earlier, and can end up smaller. A bonus is a choice, so every smaller allowance is legal too.
+ * `quick` tries only the full allowance and the one without a bonus.
+ */
+const allowances = (project: Project, brief: Brief, quick: boolean) => [...new Set([brief.cap, ...(quick ? [0] : BONUS_STEPS).filter((b) => b < (project.bonus ?? 0)).map((b) => Math.min(brief.cap, FAR_MAX * (1 + b) * brief.area))])].sort((a, b) => b - a);
+
+/** The largest version of one plan that passes, or else one that does not. */
+function bestOf(plan: Plan, project: Project, brief: Brief, size: Design["size"], quick: boolean): Option | undefined {
+  let best: Option | undefined, failed: Option | undefined;
+  for (const cap of allowances(project, brief, quick)) {
+    if (best && best.design.floorArea >= cap) break;
+    const design = make(plan, { ...brief, cap }, size);
+    if (!design || (best && design.floorArea <= best.design.floorArea + 0.01)) continue;
+    const option = { design, checks: checkDesign(project, design) };
+    if (option.checks.every((c) => c.pass)) best = option;
+    else failed ??= option;
+  }
+  return best ?? failed;
+}
+
 /** Designs that pass every check. `dropped` lists any that did not, for testing. */
-export function generate(project: Project, solution: Solution): { options: Option[]; dropped: Option[] } {
+export function generate(project: Project, solution: Solution, quick = false): { options: Option[]; dropped: Option[] } {
   const options: Option[] = [], dropped: Option[] = [];
   const sizes: Design["size"][] = solution.size === "big" ? ["big", "small"] : ["small"];
   for (const size of sizes) {
     const brief = briefFor(project, size);
     for (const plan of PLANS) {
       if ((plan.modest && (size !== "small" || options.length >= 2)) || options.some((o) => o.design.id === plan.id) || (plan.id === "garden" && options.some((o) => o.design.id === "court"))) continue;
-      const design = make(plan, brief, size);
-      if (!design) continue;
-      const option = { design, checks: checkDesign(project, design) };
+      const option = bestOf(plan, project, brief, size, quick);
+      if (!option) continue;
       (option.checks.every((c) => c.pass) ? options : dropped).push(option);
     }
     if (options.length >= 2) break;

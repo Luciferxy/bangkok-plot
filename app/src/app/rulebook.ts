@@ -1,5 +1,5 @@
 import type { Option } from "../designs/generate";
-import { farLimit } from "../envelope/solve";
+import { farLimit, hotelBlockedBy } from "../envelope/solve";
 import { BONUS_MAX, clearSpace, canalSetback, neighbourSetback, openSpaceMinimum, rainwaterFor, roadSetback, SOURCES, type BuildingUse, type RuleSource } from "../rules/rules";
 import { STATION_LIMIT, type Result } from "./model";
 
@@ -46,7 +46,7 @@ export function rulesFor(r: Result, use: BuildingUse, option?: Option): RuleGrou
     ...(big ? [{ title: "Fire lane", value: "6 m all round", source: SOURCES.fireLane, note: "No planting is counted inside it.", step: 6 }, { title: "Fire engine access", value: "Clear strip 12 m wide", source: SOURCES.access, now: now("access"), step: 6 }] : []),
     { title: "Floor to floor height", value: `At least ${use === "office" ? "3.0" : "2.6"} m`, source: SOURCES.storey, now: now("storey"), step: 6 },
     ...(use === "condo" ? [{ title: "Smallest home", value: "At least 20 sq m", source: SOURCES.homeSize, now: now("home"), step: 6 }] : []),
-    ...(use === "hotel" ? [{ title: "Larger hotel", value: near || wideRoad(12) ? "Over 80 rooms allowed" : "80 rooms at most", source: SOURCES.hotelRoad, now: design && { text: `${n(design.rooms)} rooms`, pass: now("hotel")?.pass ?? true }, step: 6 }] : []),
+    ...(use === "hotel" ? [{ title: "Larger hotel", value: near || wideRoad(12) ? "Over 80 rooms allowed" : "80 rooms at most", source: SOURCES.hotelRoad, note: [hotelBlockedBy(p), SOURCES.hotelRoad.says + "."].filter(Boolean).join(" "), now: design && { text: `${n(design.rooms)} rooms`, pass: now("hotel")?.pass ?? true }, step: 6 }] : []),
     ...(use === "office" ? [{ title: "Larger office", value: near || wideRoad(12) ? "Over 10,000 sq m allowed" : "10,000 sq m at most", source: SOURCES.officeRoad, now: now("office"), step: 6 }] : []),
   ];
   const report = design && needsEnvironmentalReport(use, design.rooms, design.floorArea, design.height), widened = roads.filter((road) => width(road) > road.width);

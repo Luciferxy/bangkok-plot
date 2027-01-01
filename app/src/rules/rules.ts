@@ -62,6 +62,8 @@ export const HOTEL_ROOMS = 80;
 export const HOTEL_ROAD = 12;
 /** All bonuses together may add this much. */
 export const BONUS_MAX = 0.2;
+/** The bonuses offered in the menu. */
+export const BONUS_STEPS = [0, 0.05, 0.1, 0.15, 0.2];
 /** Rainwater storage that earns 5% more floor area: 1 cubic metre for every 50 sq m of plot. More storage earns more, in proportion. */
 export const rainwaterFor = (bonus: number, plotArea: number) => (plotArea / 50) * (bonus / 0.05);
 export const OFFICE_ROAD = 12;
